@@ -18,7 +18,7 @@ input,button,.btn{font:inherit;box-sizing:border-box;width:100%;padding:12px;mar
 .modes [aria-pressed=true]{background:#1d3fa8;color:#fff}
 .t{position:absolute;transform:translateY(-85%);white-space:nowrap;line-height:1;font-family:Helvetica,Arial,sans-serif;color:#000;outline:1px dashed #1d3fa8}
 .page canvas{width:100%;display:block}
-#mark{position:absolute;width:32%;aspect-ratio:3;outline:2px dashed #1d3fa8;background:#1d3fa822;color:#1d3fa8;display:grid;place-items:center;font-size:.8rem;pointer-events:none}
+.mark{position:absolute;width:32%;aspect-ratio:3;outline:2px dashed #1d3fa8;background:#1d3fa822;color:#1d3fa8;display:grid;place-items:center;font-size:.8rem}
 #pad{width:100%;background:#fff;border:1px solid var(--ln);border-radius:6px;touch-action:none}
 [hidden]{display:none!important}
 </style>
@@ -26,7 +26,7 @@ input,button,.btn{font:inherit;box-sizing:border-box;width:100%;padding:12px;mar
 <body>
 <main>
   <h1>Rellena y firma tu documento</h1>
-  <p>Toca sobre la línea, en el punto donde quieres empezar a escribir (usa una X para marcar casillas). Después elige «Ubicar firma» y toca donde va.</p>
+  <p>Toca sobre la línea, en el punto donde quieres empezar a escribir (usa una X para marcar casillas). Después elige «Ubicar firma» y toca donde va. Repite para agregar otra; toca una firma para quitarla.</p>
   <div id="pick" hidden><input id="file" type="file" accept="application/pdf"></div>
   <div id="modes" class="modes" hidden><button id="mWrite" aria-pressed="true">Escribir</button><button id="mSign" aria-pressed="false">Ubicar firma</button></div>
   <div id="doc"></div>
@@ -44,21 +44,20 @@ input,button,.btn{font:inherit;box-sizing:border-box;width:100%;padding:12px;mar
     <a id="down" class="btn main">Descargar mi copia</a>
     <button id="share">Enviar mi copia</button>
   </div>
-  <div id="mark" hidden>Tu firma</div>
-</main>
+  </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script>
-const $=id=>document.getElementById(id), mark=$('mark'), pad=$('pad'), g=pad.getContext('2d');
+const $=id=>document.getElementById(id), pad=$('pad'), g=pad.getContext('2d');
 pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-let bytes, pages=[], items=[], signing=false, pos, down=false, inked=false;
+let bytes, pages=[], items=[], signing=false, spots=[], down=false, inked=false;
 const say=t=>$('status').textContent=t;
 const reset=()=>$('out').hidden=true;
 
 async function load(buf){
   try{
     const doc=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0)),isEvalSupported:false}).promise;
-    bytes=buf; pages=[]; items=[]; $('doc').textContent='';
+    bytes=buf; pages=[]; items=[]; spots=[]; $('doc').textContent='';
     for(let i=1;i<=doc.numPages;i++){
       const page=await doc.getPage(i), view=page.getViewport({scale:1});
       const vp=page.getViewport({scale:1200/view.width});
@@ -69,7 +68,7 @@ async function load(buf){
       pages.push({view,box});
       box.onclick=e=>{const r=box.getBoundingClientRect();(signing?place:write)(i-1,(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);if(signing)setMode(false)};
     }
-    place(pages.length-1,.72,.82);
+    
     $('form').hidden=$('modes').hidden=false; $('pick').hidden=true; say('');
   }catch(e){$('pick').hidden=false; say('No se pudo abrir el PDF. Revisa que no tenga contraseña.')}
 }
@@ -77,9 +76,15 @@ function place(n,fx,fy){
   const {view,box}=pages[n], w=view.width*.32, h=w/3;
   const x=Math.min(Math.max(fx*view.width-w/2,0),view.width-w);
   const y=Math.min(Math.max(fy*view.height-h/2,0),view.height-h-40);
-  pos={n,x,y,w,h};
-  mark.style.left=x/view.width*100+'%'; mark.style.top=y/view.height*100+'%';
-  box.append(mark); mark.hidden=false; reset();
+  const spot={n,x,y,w,h}, m=document.createElement('div');
+  m.className='mark'; m.textContent='Tu firma ✕';
+  Object.assign(m.style,{left:x/view.width*100+'%',top:y/view.height*100+'%'});
+  m.onclick=e=>{
+    e.stopPropagation();
+    if(!confirm('¿Quitar esta firma?')) return;
+    spots.splice(spots.indexOf(spot),1); m.remove(); reset();
+  };
+  box.append(m); spots.push(spot); reset();
 }
 // Busca una línea horizontal cerca del toque y apoya el texto encima
 function baseline(n,fx,fy,size){
@@ -122,20 +127,19 @@ $('name').oninput=$('rut').oninput=reset;
 $('sign').onclick=async()=>{
   const name=$('name').value.trim(), rut=$('rut').value.trim();
   if(!name||!rut||!inked) return say('Completa tu nombre, RUT y firma.');
+  if(!spots.length) return say('Toca «Ubicar firma» y marca dónde va.');
   try{
     const {PDFDocument,StandardFonts,degrees}=PDFLib;
-    const pdf=await PDFDocument.load(bytes), page=pdf.getPages()[pos.n];
-    const {view}=pages[pos.n], rotate=degrees(view.rotation);
-    const at=(x,y)=>{const [px,py]=view.convertToPdfPoint(x,y);return{x:px,y:py,rotate}};
-    const img=await pdf.embedPng(pad.toDataURL());
-    page.drawImage(img,{...at(pos.x,pos.y+pos.h),width:pos.w,height:pos.h});
-    const font=await pdf.embedFont(StandardFonts.Helvetica);
-    items.forEach(t=>{
-      const v=pages[t.n].view, [x,y]=v.convertToPdfPoint(t.x,t.y);
-      pdf.getPages()[t.n].drawText(t.text,{x,y,size:t.size,font,rotate:degrees(v.rotation)});
+    const pdf=await PDFDocument.load(bytes);
+    const img=await pdf.embedPng(pad.toDataURL()), font=await pdf.embedFont(StandardFonts.Helvetica);
+    const at=(n,x,y)=>{const v=pages[n].view,[px,py]=v.convertToPdfPoint(x,y);return{x:px,y:py,rotate:degrees(v.rotation)}};
+    items.forEach(t=>pdf.getPages()[t.n].drawText(t.text,{...at(t.n,t.x,t.y),size:t.size,font}));
+    const info=[name,'RUT: '+rut,'Fecha: '+new Date().toLocaleDateString('es-CL')];
+    spots.forEach(p=>{
+      const page=pdf.getPages()[p.n];
+      page.drawImage(img,{...at(p.n,p.x,p.y+p.h),width:p.w,height:p.h});
+      info.forEach((t,i)=>page.drawText(t,{...at(p.n,p.x,p.y+p.h+11+i*11),size:9,font}));
     });
-    [name,'RUT: '+rut,'Fecha: '+new Date().toLocaleDateString('es-CL')]
-      .forEach((t,i)=>page.drawText(t,{...at(pos.x,pos.y+pos.h+11+i*11),size:9,font}));
     const file=new File([await pdf.save()],'firmado-'+name.replace(/\s+/g,'-')+'.pdf',{type:'application/pdf'});
     $('down').href=URL.createObjectURL(file); $('down').download=file.name;
     $('share').hidden=!navigator.canShare?.({files:[file]});
