@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Firmar documento</title>
+<style>
+:root{--bg:#e9edf3;--card:#fff;--tx:#172033;--ln:#aab4c8;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#121826;--card:#1c2436;--tx:#e8ecf5;--ln:#46536f;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--tx);font:17px/1.5 system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:16px}
+h1{font-size:1.5rem;margin:0}
+h2{font-size:1.1rem;margin:24px 0 6px}
+input,button,.btn{font:inherit;box-sizing:border-box;width:100%;padding:12px;margin:4px 0;border-radius:6px;border:1px solid var(--ln);background:var(--card);color:var(--tx)}
+.main{display:block;background:#1d3fa8;color:#fff;border:0;text-align:center;text-decoration:none}
+.page{position:relative;margin:10px 0}
+.page canvas{width:100%;display:block}
+#mark{position:absolute;width:32%;aspect-ratio:3;outline:2px dashed #1d3fa8;background:#1d3fa822;color:#1d3fa8;display:grid;place-items:center;font-size:.8rem;pointer-events:none}
+#pad{width:100%;background:#fff;border:1px solid var(--ln);border-radius:6px;touch-action:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Firma tu documento</h1>
+  <p>Léelo, toca el lugar donde va tu firma y descarga tu copia.</p>
+  <div id="pick" hidden><input id="file" type="file" accept="application/pdf"></div>
+  <div id="doc"></div>
+  <div id="form" hidden>
+    <h2>Tus datos</h2>
+    <input id="name" placeholder="Nombre completo" autocomplete="name">
+    <input id="rut" placeholder="RUT">
+    <h2>Firma aquí con el dedo o el mouse</h2>
+    <canvas id="pad" width="600" height="200"></canvas>
+    <button id="clear">Borrar firma</button>
+    <button id="sign" class="main">Firmar documento</button>
+  </div>
+  <p id="status" role="status">Cargando documento…</p>
+  <div id="out" hidden>
+    <a id="down" class="btn main">Descargar mi copia</a>
+    <button id="share">Enviar mi copia</button>
+  </div>
+  <div id="mark" hidden>Tu firma</div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), mark=$('mark'), pad=$('pad'), g=pad.getContext('2d');
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+let bytes, pages=[], pos, down=false, inked=false;
+const say=t=>$('status').textContent=t;
+const reset=()=>$('out').hidden=true;
+
+async function load(buf){
+  try{
+    const doc=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0)),isEvalSupported:false}).promise;
+    bytes=buf; pages=[]; $('doc').textContent='';
+    for(let i=1;i<=doc.numPages;i++){
+      const page=await doc.getPage(i), view=page.getViewport({scale:1});
+      const vp=page.getViewport({scale:1200/view.width});
+      const box=document.createElement('div'), c=document.createElement('canvas');
+      box.className='page'; c.width=vp.width; c.height=vp.height;
+      box.append(c); $('doc').append(box);
+      await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+      pages.push({view,box});
+      box.onclick=e=>{const r=box.getBoundingClientRect();place(i-1,(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height)};
+    }
+    place(pages.length-1,.72,.82);
+    $('form').hidden=false; $('pick').hidden=true; say('');
+  }catch(e){$('pick').hidden=false; say('No se pudo abrir el PDF. Revisa que no tenga contraseña.')}
+}
+function place(n,fx,fy){
+  const {view,box}=pages[n], w=view.width*.32, h=w/3;
+  const x=Math.min(Math.max(fx*view.width-w/2,0),view.width-w);
+  const y=Math.min(Math.max(fy*view.height-h/2,0),view.height-h-40);
+  pos={n,x,y,w,h};
+  mark.style.left=x/view.width*100+'%'; mark.style.top=y/view.height*100+'%';
+  box.append(mark); mark.hidden=false; reset();
+}
+const pt=e=>{const r=pad.getBoundingClientRect();return[(e.clientX-r.left)*600/r.width,(e.clientY-r.top)*200/r.height]};
+pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);down=true;Object.assign(g,{lineWidth:4,lineCap:'round',lineJoin:'round',strokeStyle:'#14246b'});g.beginPath();g.moveTo(...pt(e))};
+pad.onpointermove=e=>{if(down){g.lineTo(...pt(e));g.stroke();inked=true;reset()}};
+pad.onpointerup=pad.onpointercancel=()=>down=false;
+$('clear').onclick=()=>{g.clearRect(0,0,600,200);inked=false;reset()};
+$('name').oninput=$('rut').oninput=reset;
+
+$('sign').onclick=async()=>{
+  const name=$('name').value.trim(), rut=$('rut').value.trim();
+  if(!name||!rut||!inked) return say('Completa tu nombre, RUT y firma.');
+  try{
+    const {PDFDocument,StandardFonts,degrees}=PDFLib;
+    const pdf=await PDFDocument.load(bytes), page=pdf.getPages()[pos.n];
+    const {view}=pages[pos.n], rotate=degrees(view.rotation);
+    const at=(x,y)=>{const [px,py]=view.convertToPdfPoint(x,y);return{x:px,y:py,rotate}};
+    const img=await pdf.embedPng(pad.toDataURL());
+    page.drawImage(img,{...at(pos.x,pos.y+pos.h),width:pos.w,height:pos.h});
+    const font=await pdf.embedFont(StandardFonts.Helvetica);
+    [name,'RUT: '+rut,'Fecha: '+new Date().toLocaleDateString('es-CL')]
+      .forEach((t,i)=>page.drawText(t,{...at(pos.x,pos.y+pos.h+11+i*11),size:9,font}));
+    const file=new File([await pdf.save()],'firmado-'+name.replace(/\s+/g,'-')+'.pdf',{type:'application/pdf'});
+    $('down').href=URL.createObjectURL(file); $('down').download=file.name;
+    $('share').hidden=!navigator.canShare?.({files:[file]});
+    $('share').onclick=()=>navigator.share({files:[file]}).catch(()=>{});
+    $('out').hidden=false; say('Listo. Guarda tu copia.');
+  }catch(e){say('No se pudo firmar este PDF. Prueba guardarlo de nuevo como PDF sin protección.')}
+};
+$('file').onchange=async e=>{const f=e.target.files[0];if(f)load(await f.arrayBuffer())};
+fetch('documento.pdf').then(r=>r.ok?r.arrayBuffer():Promise.reject()).then(load)
+  .catch(()=>{$('pick').hidden=false;say('Elige el PDF que vas a firmar.')});
+</script>
+</body>
+</html>
