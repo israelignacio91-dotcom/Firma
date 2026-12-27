@@ -19,24 +19,28 @@ input,button,.btn{font:inherit;box-sizing:border-box;width:100%;padding:12px;mar
 .t{position:absolute;transform:translateY(-85%);white-space:nowrap;line-height:1;font-family:Helvetica,Arial,sans-serif;color:#000;outline:1px dashed #1d3fa8}
 .page canvas{width:100%;display:block}
 .mark{position:absolute;width:32%;aspect-ratio:3;outline:2px dashed #1d3fa8;background:#1d3fa822;color:#1d3fa8;display:grid;place-items:center;font-size:.8rem}
-#pad{width:100%;background:#fff;border:1px solid var(--ln);border-radius:6px;touch-action:none}
+.pad{width:100%;background:#fff;border:1px solid var(--ln);border-radius:6px;touch-action:none}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <main>
   <h1>Rellena y firma tu documento</h1>
-  <p>Toca sobre la línea, en el punto donde quieres empezar a escribir (usa una X para marcar casillas). Después elige «Ubicar firma» y toca donde va. Repite para agregar otra; toca una firma para quitarla.</p>
+  <p>Toca sobre la línea, en el punto donde quieres empezar a escribir (usa una X para marcar casillas). Para firmar, elige «Firma persona» o «Firma tutor» y toca donde va; repite si va en otra hoja; toca una firma para quitarla.</p>
   <div id="pick" hidden><input id="file" type="file" accept="application/pdf"></div>
-  <div id="modes" class="modes" hidden><button id="mWrite" aria-pressed="true">Escribir</button><button id="mSign" aria-pressed="false">Ubicar firma</button></div>
+  <div id="modes" class="modes" hidden><button data-m="" aria-pressed="true">Escribir</button><button data-m="persona" aria-pressed="false">Firma persona</button><button data-m="tutor" aria-pressed="false">Firma tutor</button></div>
   <div id="doc"></div>
   <div id="form" hidden>
-    <h2>Tus datos</h2>
-    <input id="name" placeholder="Nombre completo" autocomplete="name">
-    <input id="rut" placeholder="RUT">
-    <h2>Firma aquí con el dedo o el mouse</h2>
-    <canvas id="pad" width="600" height="200"></canvas>
-    <button id="clear">Borrar firma</button>
+    <h2>Firma de la persona</h2>
+    <input id="name-persona" placeholder="Nombre completo de la persona">
+    <input id="rut-persona" placeholder="RUT de la persona">
+    <canvas id="pad-persona" class="pad" width="600" height="200"></canvas>
+    <button id="clear-persona">Borrar firma</button>
+    <h2>Firma del tutor</h2>
+    <input id="name-tutor" placeholder="Nombre completo del tutor">
+    <input id="rut-tutor" placeholder="RUT del tutor">
+    <canvas id="pad-tutor" class="pad" width="600" height="200"></canvas>
+    <button id="clear-tutor">Borrar firma</button>
     <button id="sign" class="main">Firmar documento</button>
   </div>
   <p id="status" role="status">Cargando documento…</p>
@@ -48,9 +52,9 @@ input,button,.btn{font:inherit;box-sizing:border-box;width:100%;padding:12px;mar
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script>
-const $=id=>document.getElementById(id), pad=$('pad'), g=pad.getContext('2d');
+const $=id=>document.getElementById(id);
 pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-let bytes, pages=[], items=[], signing=false, spots=[], down=false, inked=false;
+let bytes, pages=[], items=[], signing=false, spots=[];
 const say=t=>$('status').textContent=t;
 const reset=()=>$('out').hidden=true;
 
@@ -76,8 +80,8 @@ function place(n,fx,fy){
   const {view,box}=pages[n], w=view.width*.32, h=w/3;
   const x=Math.min(Math.max(fx*view.width-w/2,0),view.width-w);
   const y=Math.min(Math.max(fy*view.height-h/2,0),view.height-h-40);
-  const spot={n,x,y,w,h}, m=document.createElement('div');
-  m.className='mark'; m.textContent='Tu firma ✕';
+  const spot={n,x,y,w,h,who:signing}, m=document.createElement('div');
+  m.className='mark'; m.textContent='Firma '+signing+' ✕';
   Object.assign(m.style,{left:x/view.width*100+'%',top:y/view.height*100+'%'});
   m.onclick=e=>{
     e.stopPropagation();
@@ -114,32 +118,40 @@ function write(n,fx,fy){
   };
   box.append(d); items.push(item); reset();
 }
-const setMode=s=>{signing=s;$('mSign').setAttribute('aria-pressed',s);$('mWrite').setAttribute('aria-pressed',!s)};
-$('mWrite').onclick=()=>setMode(false);
-$('mSign').onclick=()=>setMode(true);
-const pt=e=>{const r=pad.getBoundingClientRect();return[(e.clientX-r.left)*600/r.width,(e.clientY-r.top)*200/r.height]};
-pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);down=true;Object.assign(g,{lineWidth:4,lineCap:'round',lineJoin:'round',strokeStyle:'#14246b'});g.beginPath();g.moveTo(...pt(e))};
-pad.onpointermove=e=>{if(down){g.lineTo(...pt(e));g.stroke();inked=true;reset()}};
-pad.onpointerup=pad.onpointercancel=()=>down=false;
-$('clear').onclick=()=>{g.clearRect(0,0,600,200);inked=false;reset()};
-$('name').oninput=$('rut').oninput=reset;
-
+const setMode=m=>{signing=m;for(const b of $('modes').children)b.setAttribute('aria-pressed',b.dataset.m===(m||''))};
+for(const b of $('modes').children) b.onclick=()=>setMode(b.dataset.m);
+const signers={};
+for(const k of ['persona','tutor']){
+  const pad=$('pad-'+k), g=pad.getContext('2d');
+  const s=signers[k]={pad,inked:false,name:$('name-'+k),rut:$('rut-'+k)};
+  let down=false;
+  const pt=e=>{const r=pad.getBoundingClientRect();return[(e.clientX-r.left)*600/r.width,(e.clientY-r.top)*200/r.height]};
+  pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);down=true;Object.assign(g,{lineWidth:4,lineCap:'round',lineJoin:'round',strokeStyle:'#14246b'});g.beginPath();g.moveTo(...pt(e))};
+  pad.onpointermove=e=>{if(down){g.lineTo(...pt(e));g.stroke();s.inked=true;reset()}};
+  pad.onpointerup=pad.onpointercancel=()=>down=false;
+  $('clear-'+k).onclick=()=>{g.clearRect(0,0,600,200);s.inked=false;reset()};
+  s.name.oninput=s.rut.oninput=reset;
+}
 $('sign').onclick=async()=>{
-  const name=$('name').value.trim(), rut=$('rut').value.trim();
-  if(!name||!rut||!inked) return say('Completa tu nombre, RUT y firma.');
-  if(!spots.length) return say('Toca «Ubicar firma» y marca dónde va.');
+  if(!spots.length) return say('Elige «Firma persona» o «Firma tutor» y marca dónde va.');
+  for(const k in signers){
+    const s=signers[k], placed=spots.some(p=>p.who===k);
+    if(placed&&(!s.name.value.trim()||!s.rut.value.trim()||!s.inked)) return say('Falta nombre, RUT o firma: '+k+'.');
+    if(!placed&&s.inked) return say('Falta marcar en el documento dónde va la firma: '+k+'.');
+  }
   try{
     const {PDFDocument,StandardFonts,degrees}=PDFLib;
-    const pdf=await PDFDocument.load(bytes);
-    const img=await pdf.embedPng(pad.toDataURL()), font=await pdf.embedFont(StandardFonts.Helvetica);
+    const pdf=await PDFDocument.load(bytes), font=await pdf.embedFont(StandardFonts.Helvetica);
     const at=(n,x,y)=>{const v=pages[n].view,[px,py]=v.convertToPdfPoint(x,y);return{x:px,y:py,rotate:degrees(v.rotation)}};
     items.forEach(t=>pdf.getPages()[t.n].drawText(t.text,{...at(t.n,t.x,t.y),size:t.size,font}));
-    const info=[name,'RUT: '+rut,'Fecha: '+new Date().toLocaleDateString('es-CL')];
-    spots.forEach(p=>{
-      const page=pdf.getPages()[p.n];
-      page.drawImage(img,{...at(p.n,p.x,p.y+p.h),width:p.w,height:p.h});
-      info.forEach((t,i)=>page.drawText(t,{...at(p.n,p.x,p.y+p.h+11+i*11),size:9,font}));
-    });
+    const imgs={}, fecha='Fecha: '+new Date().toLocaleDateString('es-CL');
+    for(const p of spots){
+      const s=signers[p.who], page=pdf.getPages()[p.n];
+      imgs[p.who]=imgs[p.who]||await pdf.embedPng(s.pad.toDataURL());
+      page.drawImage(imgs[p.who],{...at(p.n,p.x,p.y+p.h),width:p.w,height:p.h});
+      [s.name.value.trim(),'RUT: '+s.rut.value.trim(),fecha].forEach((t,i)=>page.drawText(t,{...at(p.n,p.x,p.y+p.h+11+i*11),size:9,font}));
+    }
+    const name=signers.persona.name.value.trim()||signers.tutor.name.value.trim();
     const file=new File([await pdf.save()],'firmado-'+name.replace(/\s+/g,'-')+'.pdf',{type:'application/pdf'});
     $('down').href=URL.createObjectURL(file); $('down').download=file.name;
     $('share').hidden=!navigator.canShare?.({files:[file]});
