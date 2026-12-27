@@ -16,7 +16,7 @@ input,button,.btn{font:inherit;box-sizing:border-box;width:100%;padding:12px;mar
 .page{position:relative;margin:10px 0;container-type:inline-size}
 .modes{position:sticky;top:0;z-index:2;display:flex;gap:8px;background:var(--bg)}
 .modes [aria-pressed=true]{background:#1d3fa8;color:#fff}
-.t{position:absolute;transform:translateY(-50%);white-space:nowrap;line-height:1;font-family:Helvetica,Arial,sans-serif;color:#000;outline:1px dashed #1d3fa8}
+.t{position:absolute;transform:translateY(-85%);white-space:nowrap;line-height:1;font-family:Helvetica,Arial,sans-serif;color:#000;outline:1px dashed #1d3fa8}
 .page canvas{width:100%;display:block}
 #mark{position:absolute;width:32%;aspect-ratio:3;outline:2px dashed #1d3fa8;background:#1d3fa822;color:#1d3fa8;display:grid;place-items:center;font-size:.8rem;pointer-events:none}
 #pad{width:100%;background:#fff;border:1px solid var(--ln);border-radius:6px;touch-action:none}
@@ -26,7 +26,7 @@ input,button,.btn{font:inherit;box-sizing:border-box;width:100%;padding:12px;mar
 <body>
 <main>
   <h1>Rellena y firma tu documento</h1>
-  <p>Toca donde quieras escribir (usa una X para marcar casillas). Después elige «Ubicar firma» y toca donde va.</p>
+  <p>Toca sobre la línea, en el punto donde quieres empezar a escribir (usa una X para marcar casillas). Después elige «Ubicar firma» y toca donde va.</p>
   <div id="pick" hidden><input id="file" type="file" accept="application/pdf"></div>
   <div id="modes" class="modes" hidden><button id="mWrite" aria-pressed="true">Escribir</button><button id="mSign" aria-pressed="false">Ubicar firma</button></div>
   <div id="doc"></div>
@@ -81,13 +81,24 @@ function place(n,fx,fy){
   mark.style.left=x/view.width*100+'%'; mark.style.top=y/view.height*100+'%';
   box.append(mark); mark.hidden=false; reset();
 }
+// Busca una línea horizontal cerca del toque y apoya el texto encima
+function baseline(n,fx,fy,size){
+  const {view,box}=pages[n], c=box.querySelector('canvas'), R=40, W=50;
+  const y=Math.round(fy*c.height), x=Math.min(Math.round(fx*c.width),c.width-W), top=y-R;
+  const d=c.getContext('2d').getImageData(x,top,W,2*R).data;
+  const solid=r=>{for(let i=r*W*4;i<(r+1)*W*4;i+=4) if(!d[i+3]||d[i]+d[i+1]+d[i+2]>660) return false; return true};
+  let best=null;
+  for(let r=1;r<2*R;r++)
+    if(solid(r)&&!solid(r-1)&&(best===null||Math.abs(r-R)<Math.abs(best-R))) best=r;
+  return best===null ? fy*view.height : (top+best)/c.height*view.height-size*.15;
+}
 function write(n,fx,fy){
   const text=(prompt('¿Qué quieres escribir aquí?')||'').trim();
   if(!text) return;
   const {view,box}=pages[n], size=view.width*.018;
-  const item={n,text,x:fx*view.width,y:fy*view.height,size}, d=document.createElement('div');
+  const item={n,text,x:fx*view.width,y:baseline(n,fx,fy,size),size}, d=document.createElement('div');
   d.className='t'; d.textContent=text;
-  Object.assign(d.style,{left:fx*100+'%',top:fy*100+'%',fontSize:size/view.width*100+'cqw'});
+  Object.assign(d.style,{left:fx*100+'%',top:item.y/view.height*100+'%',fontSize:size/view.width*100+'cqw'});
   d.onclick=e=>{
     e.stopPropagation();
     const v=prompt('Corrige el texto (déjalo vacío para borrar)',item.text);
@@ -120,7 +131,7 @@ $('sign').onclick=async()=>{
     page.drawImage(img,{...at(pos.x,pos.y+pos.h),width:pos.w,height:pos.h});
     const font=await pdf.embedFont(StandardFonts.Helvetica);
     items.forEach(t=>{
-      const v=pages[t.n].view, [x,y]=v.convertToPdfPoint(t.x,t.y+t.size*.35);
+      const v=pages[t.n].view, [x,y]=v.convertToPdfPoint(t.x,t.y);
       pdf.getPages()[t.n].drawText(t.text,{x,y,size:t.size,font,rotate:degrees(v.rotation)});
     });
     [name,'RUT: '+rut,'Fecha: '+new Date().toLocaleDateString('es-CL')]
