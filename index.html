@@ -67,7 +67,7 @@ async function load(buf){
       box.append(c); $('doc').append(box);
       await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
       pages.push({view,box});
-      box.onclick=e=>{const r=box.getBoundingClientRect();(signing?place:write)(i-1,(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height)};
+      box.onclick=e=>{const r=box.getBoundingClientRect();(signing?place:write)(i-1,(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);if(signing)setMode(false)};
     }
     place(pages.length-1,.72,.82);
     $('form').hidden=$('modes').hidden=false; $('pick').hidden=true; say('');
