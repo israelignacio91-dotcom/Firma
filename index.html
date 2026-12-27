@@ -13,7 +13,10 @@ h1{font-size:1.5rem;margin:0}
 h2{font-size:1.1rem;margin:24px 0 6px}
 input,button,.btn{font:inherit;box-sizing:border-box;width:100%;padding:12px;margin:4px 0;border-radius:6px;border:1px solid var(--ln);background:var(--card);color:var(--tx)}
 .main{display:block;background:#1d3fa8;color:#fff;border:0;text-align:center;text-decoration:none}
-.page{position:relative;margin:10px 0}
+.page{position:relative;margin:10px 0;container-type:inline-size}
+.modes{position:sticky;top:0;z-index:2;display:flex;gap:8px;background:var(--bg)}
+.modes [aria-pressed=true]{background:#1d3fa8;color:#fff}
+.t{position:absolute;transform:translateY(-50%);white-space:nowrap;line-height:1;font-family:Helvetica,Arial,sans-serif;color:#000;outline:1px dashed #1d3fa8}
 .page canvas{width:100%;display:block}
 #mark{position:absolute;width:32%;aspect-ratio:3;outline:2px dashed #1d3fa8;background:#1d3fa822;color:#1d3fa8;display:grid;place-items:center;font-size:.8rem;pointer-events:none}
 #pad{width:100%;background:#fff;border:1px solid var(--ln);border-radius:6px;touch-action:none}
@@ -22,9 +25,10 @@ input,button,.btn{font:inherit;box-sizing:border-box;width:100%;padding:12px;mar
 </head>
 <body>
 <main>
-  <h1>Firma tu documento</h1>
-  <p>Léelo, toca el lugar donde va tu firma y descarga tu copia.</p>
+  <h1>Rellena y firma tu documento</h1>
+  <p>Toca donde quieras escribir (usa una X para marcar casillas). Después elige «Ubicar firma» y toca donde va.</p>
   <div id="pick" hidden><input id="file" type="file" accept="application/pdf"></div>
+  <div id="modes" class="modes" hidden><button id="mWrite" aria-pressed="true">Escribir</button><button id="mSign" aria-pressed="false">Ubicar firma</button></div>
   <div id="doc"></div>
   <div id="form" hidden>
     <h2>Tus datos</h2>
@@ -47,14 +51,14 @@ input,button,.btn{font:inherit;box-sizing:border-box;width:100%;padding:12px;mar
 <script>
 const $=id=>document.getElementById(id), mark=$('mark'), pad=$('pad'), g=pad.getContext('2d');
 pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-let bytes, pages=[], pos, down=false, inked=false;
+let bytes, pages=[], items=[], signing=false, pos, down=false, inked=false;
 const say=t=>$('status').textContent=t;
 const reset=()=>$('out').hidden=true;
 
 async function load(buf){
   try{
     const doc=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0)),isEvalSupported:false}).promise;
-    bytes=buf; pages=[]; $('doc').textContent='';
+    bytes=buf; pages=[]; items=[]; $('doc').textContent='';
     for(let i=1;i<=doc.numPages;i++){
       const page=await doc.getPage(i), view=page.getViewport({scale:1});
       const vp=page.getViewport({scale:1200/view.width});
@@ -63,10 +67,10 @@ async function load(buf){
       box.append(c); $('doc').append(box);
       await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
       pages.push({view,box});
-      box.onclick=e=>{const r=box.getBoundingClientRect();place(i-1,(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height)};
+      box.onclick=e=>{const r=box.getBoundingClientRect();(signing?place:write)(i-1,(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height)};
     }
     place(pages.length-1,.72,.82);
-    $('form').hidden=false; $('pick').hidden=true; say('');
+    $('form').hidden=$('modes').hidden=false; $('pick').hidden=true; say('');
   }catch(e){$('pick').hidden=false; say('No se pudo abrir el PDF. Revisa que no tenga contraseña.')}
 }
 function place(n,fx,fy){
@@ -77,6 +81,26 @@ function place(n,fx,fy){
   mark.style.left=x/view.width*100+'%'; mark.style.top=y/view.height*100+'%';
   box.append(mark); mark.hidden=false; reset();
 }
+function write(n,fx,fy){
+  const text=(prompt('¿Qué quieres escribir aquí?')||'').trim();
+  if(!text) return;
+  const {view,box}=pages[n], size=view.width*.018;
+  const item={n,text,x:fx*view.width,y:fy*view.height,size}, d=document.createElement('div');
+  d.className='t'; d.textContent=text;
+  Object.assign(d.style,{left:fx*100+'%',top:fy*100+'%',fontSize:size/view.width*100+'cqw'});
+  d.onclick=e=>{
+    e.stopPropagation();
+    const v=prompt('Corrige el texto (déjalo vacío para borrar)',item.text);
+    if(v===null) return;
+    item.text=d.textContent=v.trim();
+    if(!item.text){items.splice(items.indexOf(item),1);d.remove()}
+    reset();
+  };
+  box.append(d); items.push(item); reset();
+}
+const setMode=s=>{signing=s;$('mSign').setAttribute('aria-pressed',s);$('mWrite').setAttribute('aria-pressed',!s)};
+$('mWrite').onclick=()=>setMode(false);
+$('mSign').onclick=()=>setMode(true);
 const pt=e=>{const r=pad.getBoundingClientRect();return[(e.clientX-r.left)*600/r.width,(e.clientY-r.top)*200/r.height]};
 pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);down=true;Object.assign(g,{lineWidth:4,lineCap:'round',lineJoin:'round',strokeStyle:'#14246b'});g.beginPath();g.moveTo(...pt(e))};
 pad.onpointermove=e=>{if(down){g.lineTo(...pt(e));g.stroke();inked=true;reset()}};
@@ -95,6 +119,10 @@ $('sign').onclick=async()=>{
     const img=await pdf.embedPng(pad.toDataURL());
     page.drawImage(img,{...at(pos.x,pos.y+pos.h),width:pos.w,height:pos.h});
     const font=await pdf.embedFont(StandardFonts.Helvetica);
+    items.forEach(t=>{
+      const v=pages[t.n].view, [x,y]=v.convertToPdfPoint(t.x,t.y+t.size*.35);
+      pdf.getPages()[t.n].drawText(t.text,{x,y,size:t.size,font,rotate:degrees(v.rotation)});
+    });
     [name,'RUT: '+rut,'Fecha: '+new Date().toLocaleDateString('es-CL')]
       .forEach((t,i)=>page.drawText(t,{...at(pos.x,pos.y+pos.h+11+i*11),size:9,font}));
     const file=new File([await pdf.save()],'firmado-'+name.replace(/\s+/g,'-')+'.pdf',{type:'application/pdf'});
@@ -102,7 +130,7 @@ $('sign').onclick=async()=>{
     $('share').hidden=!navigator.canShare?.({files:[file]});
     $('share').onclick=()=>navigator.share({files:[file]}).catch(()=>{});
     $('out').hidden=false; say('Listo. Guarda tu copia.');
-  }catch(e){say('No se pudo firmar este PDF. Prueba guardarlo de nuevo como PDF sin protección.')}
+  }catch(e){say('No se pudo firmar. Quita emojis o símbolos raros del texto; si sigue igual, usa un PDF sin protección.')}
 };
 $('file').onchange=async e=>{const f=e.target.files[0];if(f)load(await f.arrayBuffer())};
 fetch('documento.pdf').then(r=>r.ok?r.arrayBuffer():Promise.reject()).then(load)
